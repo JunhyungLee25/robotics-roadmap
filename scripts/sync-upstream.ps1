@@ -105,7 +105,11 @@ try {
   if ($Push) {
     Write-Host "Pushing main to origin..."
     Invoke-Checked git @('push', 'origin', 'main')
-    Write-Host "Done! GitHub Pages will rebuild automatically."
+    if (Get-Command gh -ErrorAction SilentlyContinue) {
+      Write-Host "Triggering GitHub Pages workflow..."
+      & gh workflow run pages.yml --ref main | Out-Null
+    }
+    Write-Host "Done! GitHub Pages deployment triggered."
   } else {
     Write-Host "Local merge & verification succeeded. Run 'git push origin main' (or re-run with -Push) to deploy."
   }
