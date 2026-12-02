@@ -21,6 +21,14 @@ export const CONFIG = {
   storage: {
     introSeenKey: 'pafs.intro-seen.v1',
     panelWidthKey: 'pafs.panel-width.v1',
+    readingKey: 'pafs.reading.v1', // the reading toggle (focus) of LessonPanel
+  },
+
+  // reading aids in the lesson panel: "집중" dims every section but the one being read (styles.css .lesson-section); the
+  // wide type and spacing are the body's only style (.markdown), and the line length follows the panel width
+  reading: {
+    focusAnchor: 0.35, // the section under this fraction of the panel's height (from its top) is the one being read
+    animationVisible: 0.6, // an animation plays from its start once this much of it is on screen, and pauses when it leaves
   },
 
   // GitHub progress-data branch sync (no external backend; PAT stays in browser localStorage only)
