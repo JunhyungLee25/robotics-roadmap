@@ -1,4 +1,4 @@
-import { CONFIG } from '../config'
+import { FORK_CONFIG } from '../fork-config'
 import { parseResult, type Answer, type Attempt } from './quiz'
 import type { Curriculum } from './types'
 
@@ -6,7 +6,7 @@ import type { Curriculum } from './types'
 export interface SrsCard {
   /** Next due date YYYY-MM-DD (local date) */
   due: string
-  /** Index into CONFIG.sync.srsIntervals: 0=1d, 1=3d, 2=7d, 3=14d, 4=30d */
+  /** Index into FORK_CONFIG.sync.srsIntervals: 0=1d, 1=3d, 2=7d, 3=14d, 4=30d */
   stage: number
   /** Last reviewed date YYYY-MM-DD */
   last: string
@@ -81,7 +81,7 @@ export function addDays(dateStr: string, days: number): string {
 }
 
 export function intervalDaysForStage(stage: number): number {
-  const intervals = CONFIG.sync.srsIntervals
+  const intervals = FORK_CONFIG.sync.srsIntervals
   return intervals[Math.max(0, Math.min(stage, intervals.length - 1))]
 }
 
@@ -99,7 +99,7 @@ export function updateSrsCard(
   today: string = localToday(),
   nowIso: string = new Date().toISOString(),
 ): SrsCard {
-  const intervals = CONFIG.sync.srsIntervals
+  const intervals = FORK_CONFIG.sync.srsIntervals
   if (!correct) {
     return {
       due: addDays(today, intervals[0]),
@@ -559,7 +559,7 @@ function storage(): Storage | null {
 }
 
 export function readRawLocalState(): string | null {
-  return storage()?.getItem(CONFIG.sync.stateKey) ?? null
+  return storage()?.getItem(FORK_CONFIG.sync.stateKey) ?? null
 }
 
 export function loadLocalState(): SyncState {
@@ -568,20 +568,20 @@ export function loadLocalState(): SyncState {
 
 export function saveLocalState(state: SyncState) {
   try {
-    storage()?.setItem(CONFIG.sync.stateKey, JSON.stringify(state))
+    storage()?.setItem(FORK_CONFIG.sync.stateKey, JSON.stringify(state))
   } catch {
     // ignore quota/private-mode storage failure
   }
 }
 
 export function isLocalDirty(): boolean {
-  return storage()?.getItem(CONFIG.sync.dirtyKey) === '1'
+  return storage()?.getItem(FORK_CONFIG.sync.dirtyKey) === '1'
 }
 
 export function setLocalDirty(dirty: boolean) {
   try {
-    if (dirty) storage()?.setItem(CONFIG.sync.dirtyKey, '1')
-    else storage()?.removeItem(CONFIG.sync.dirtyKey)
+    if (dirty) storage()?.setItem(FORK_CONFIG.sync.dirtyKey, '1')
+    else storage()?.removeItem(FORK_CONFIG.sync.dirtyKey)
   } catch {
     // ignore
   }
@@ -589,10 +589,10 @@ export function setLocalDirty(dirty: boolean) {
 
 export function defaultSyncConfig(): SyncConfig {
   return {
-    owner: CONFIG.sync.owner,
-    repo: CONFIG.sync.repo,
-    branch: CONFIG.sync.branch,
-    path: CONFIG.sync.path,
+    owner: FORK_CONFIG.sync.owner,
+    repo: FORK_CONFIG.sync.repo,
+    branch: FORK_CONFIG.sync.branch,
+    path: FORK_CONFIG.sync.path,
     token: '',
   }
 }
@@ -600,7 +600,7 @@ export function defaultSyncConfig(): SyncConfig {
 export function loadSyncConfig(): SyncConfig {
   const base = defaultSyncConfig()
   try {
-    const raw = storage()?.getItem(CONFIG.sync.configKey)
+    const raw = storage()?.getItem(FORK_CONFIG.sync.configKey)
     if (!raw) return base
     const parsed = JSON.parse(raw) as Partial<SyncConfig>
     return {
@@ -617,7 +617,7 @@ export function loadSyncConfig(): SyncConfig {
 
 export function saveSyncConfig(cfg: SyncConfig) {
   try {
-    storage()?.setItem(CONFIG.sync.configKey, JSON.stringify(cfg))
+    storage()?.setItem(FORK_CONFIG.sync.configKey, JSON.stringify(cfg))
   } catch {
     // ignore
   }

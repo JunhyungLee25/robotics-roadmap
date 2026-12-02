@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { CONFIG } from '../config'
+import { FORK_CONFIG } from '../fork-config'
 import { initialAttempts, topicIdsOf } from './load'
 import { clearedAt, type Answer, type Attempt } from './quiz'
 import {
@@ -9,6 +9,7 @@ import {
   isLocalDirty,
   loadLocalState,
   loadSyncConfig,
+  localToday,
   mergeSyncState,
   parseSyncState,
   readRawLocalState,
@@ -22,6 +23,8 @@ import {
   type SyncStatus,
 } from './sync'
 import type { Curriculum, NodeState, Status } from './types'
+
+export { localToday, topicIdsOf }
 
 /** Quiz attempts per lesson id, as recorded in progress/<id>.json and synced via progress-data/state.json. */
 export type ProgressFile = Readonly<Record<string, readonly Attempt[]>>
@@ -216,13 +219,13 @@ if (typeof window !== 'undefined') {
   if (syncConfig.token) void syncNow()
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('storage', (event) => {
-      if (event.key === null || event.key === CONFIG.sync.stateKey) {
+      if (event.key === null || event.key === FORK_CONFIG.sync.stateKey) {
         refreshFromStorage()
       }
-      if (event.key === null || event.key === CONFIG.sync.dirtyKey) {
+      if (event.key === null || event.key === FORK_CONFIG.sync.dirtyKey) {
         setStatus({ dirty: isLocalDirty() })
       }
-      if (event.key === null || event.key === CONFIG.sync.configKey) {
+      if (event.key === null || event.key === FORK_CONFIG.sync.configKey) {
         syncConfig = loadSyncConfig()
         configVersion += 1
         setStatus({ hasToken: Boolean(syncConfig.token), error: null })

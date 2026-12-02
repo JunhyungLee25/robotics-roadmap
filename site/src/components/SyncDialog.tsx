@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { Cloud, Download, RefreshCw, Upload, X } from './icons'
+import { RefreshCw, X } from './icons'
+import { Cloud, Download, Upload } from './fork-icons'
 import {
   clearSyncToken,
   exportSyncJson,

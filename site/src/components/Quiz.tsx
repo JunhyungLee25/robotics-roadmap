@@ -3,8 +3,8 @@ import { BookOpen, Check, ChevronRight, CornerUpLeft, History, ListChecks, X } f
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CONFIG } from '../config'
 import { keepOpenOnEscape } from './dialog'
-import { hasQuiz, loadBank, topicIdsOf } from '../curriculum/load'
-import { progress } from '../curriculum/progress'
+import { hasQuiz, loadBank } from '../curriculum/load'
+import { localToday, progress, topicIdsOf } from '../curriculum/progress'
 import {
   clearedAt,
   grade,
@@ -18,7 +18,6 @@ import {
   type Pick,
   type Topic,
 } from '../curriculum/quiz'
-import { localToday } from '../curriculum/sync'
 import { Markdown, scrollToSettled, sectionElement } from './Markdown'
 
 const url = (id: string) => `${CONFIG.quiz.endpoint}/${id}`

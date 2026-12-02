@@ -1,25 +1,17 @@
-import { Cloud, CloudOff, HelpCircle, Maximize2, Minus, Plus, Repeat } from './icons'
-import { CONFIG } from '../config'
+import { HelpCircle, Maximize2, Minus, Plus } from './icons'
 import { nodeState, statusOf, type ProgressFile } from '../curriculum/progress'
-import type { SyncStatus } from '../curriculum/sync'
 import type { Curriculum } from '../curriculum/types'
 import type { GraphControls } from './Holygraph'
+import { FORK_CONFIG } from '../fork-config'
+import { ForkTopBarActions } from './ForkTopBarActions'
 
 export function TopBar({
   curriculum: c,
   progressFile,
-  reviewDueCount,
-  syncStatus,
-  onReview,
-  onSync,
   onHelp,
 }: {
   curriculum: Curriculum
   progressFile: ProgressFile
-  reviewDueCount: number
-  syncStatus: SyncStatus
-  onReview(): void
-  onSync(): void
   onHelp(): void
 }) {
   const done = c.lessons.filter((p) => statusOf(progressFile, p.id) === 'done')
@@ -27,16 +19,6 @@ export function TopBar({
   const hoursDone = done.reduce((a, p) => a + p.hours, 0)
   const hoursTotal = c.lessons.reduce((a, p) => a + p.hours, 0)
   const pct = Math.round((done.length / total) * 100)
-
-  const syncDotClass = !syncStatus.hasToken
-    ? ''
-    : syncStatus.phase === 'error'
-      ? 'is-error'
-      : syncStatus.phase === 'offline' || syncStatus.dirty
-        ? 'is-pending'
-        : syncStatus.phase === 'synced'
-          ? 'is-ok'
-          : ''
 
   return (
     <header className="topbar">
@@ -68,28 +50,11 @@ export function TopBar({
       </div>
 
       <nav className="topbar-actions" aria-label="도구">
-        <button type="button" className="text-button topbar-review" onClick={onReview} aria-label="오답·복습 퀴즈">
-          <Repeat size={15} aria-hidden="true" />
-          <span className="topbar-review-label">오답·복습</span>
-          <span className="topbar-review-short" aria-hidden="true">
-            복습
-          </span>
-          {reviewDueCount > 0 && <span className="topbar-badge">{reviewDueCount}</span>}
-        </button>
-        <button
-          type="button"
-          className={`icon-button topbar-sync ${syncDotClass}`}
-          onClick={onSync}
-          aria-label="동기화 설정"
-          title="동기화 설정"
-        >
-          {syncStatus.phase === 'offline' ? <CloudOff size={19} aria-hidden="true" /> : <Cloud size={19} aria-hidden="true" />}
-          {syncDotClass && <span className="sync-dot" aria-hidden="true" />}
-        </button>
+        <ForkTopBarActions curriculum={c} />
         <button type="button" className="icon-button" onClick={onHelp} aria-label="사용 안내">
           <HelpCircle size={20} aria-hidden="true" />
         </button>
-        <a className="icon-button" href={CONFIG.sync.forkUrl} target="_blank" rel="noreferrer" aria-label="GitHub 리포">
+        <a className="icon-button" href={FORK_CONFIG.sync.forkUrl} target="_blank" rel="noreferrer" aria-label="GitHub 리포">
           <GithubMark />
         </a>
       </nav>

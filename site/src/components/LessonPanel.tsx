@@ -8,15 +8,14 @@ import { loadBody } from '../curriculum/load'
 import { hasQuiz } from '../curriculum/load'
 import { attemptsOf, nodeState, passedOn, statusOf, type ProgressFile } from '../curriculum/progress'
 import type { Curriculum, NodeState, Status } from '../curriculum/types'
-import { Markdown, scrollToSettled, sectionElement } from './Markdown'
+import { Markdown } from './Markdown'
 import { QuizReturn, QuizSection, useQuizNav } from './Quiz'
+import { FORK_CONFIG } from '../fork-config'
 
 interface Props {
   curriculum: Curriculum
   progressFile: ProgressFile
   lessonId: string
-  initialSection?: string | null
-  onConsumedSection?: () => void
   onClose(): void
   onSelect(id: string): void
 }
@@ -83,6 +82,7 @@ function StatusCard({ progressFile, lessonId, onTake }: { progressFile: Progress
   )
 }
 
+// memo: hovering the graph re-renders the app, and the lesson body is costly to render again
 /** sticks to the panel's top while the body scrolls: the focus toggle and where the reader is */
 function ReadingBar({
   prefs,
@@ -116,16 +116,7 @@ function ReadingBar({
   )
 }
 
-// memo: hovering the graph re-renders the app, and the lesson body is costly to render again
-export const LessonPanel = memo(function LessonPanel({
-  curriculum: c,
-  progressFile,
-  lessonId,
-  initialSection,
-  onConsumedSection,
-  onClose,
-  onSelect,
-}: Props) {
+export const LessonPanel = memo(function LessonPanel({ curriculum: c, progressFile, lessonId, onClose, onSelect }: Props) {
   const lesson = c.byId.get(lessonId)!
   const branch = c.branches.find((b) => b.id === lesson.branch)!
   const status = statusOf(progressFile, lessonId)
@@ -157,21 +148,6 @@ export const LessonPanel = memo(function LessonPanel({
     scrollRef.current?.scrollTo({ top: 0 })
     headingRef.current?.focus({ preventScroll: true })
   }, [lessonId])
-
-  useEffect(() => {
-    if (!body || !initialSection) return
-    const heading = sectionElement(initialSection)
-    onConsumedSection?.()
-    if (!heading) return
-    heading.tabIndex = -1
-    heading.focus({ preventScroll: true })
-    void scrollToSettled(heading).then(() => {
-      heading.classList.remove('is-quiz-target')
-      void heading.offsetWidth
-      heading.classList.add('is-quiz-target')
-      heading.addEventListener('animationend', () => heading.classList.remove('is-quiz-target'), { once: true })
-    })
-  }, [body, initialSection, onConsumedSection])
 
   return (
     <aside className={`panel ${quiz.back ? 'has-quiz-return' : ''}`} aria-labelledby="panel-title" style={{ ['--branch' as string]: branch.color }}>
@@ -282,7 +258,7 @@ export const LessonPanel = memo(function LessonPanel({
 
         <footer className="panel-foot">
           <a
-            href={`${lessonId.startsWith('my-') ? CONFIG.sync.forkUrl : CONFIG.repoUrl}/blob/${CONFIG.repoBranch}/${lesson.path}`}
+            href={`${lessonId.startsWith('my-') ? FORK_CONFIG.sync.forkUrl : CONFIG.repoUrl}/blob/${CONFIG.repoBranch}/${lesson.path}`}
             target="_blank"
             rel="noreferrer"
           >
