@@ -22,12 +22,12 @@ $SiteDir = Join-Path $RepoRoot 'site'
 $UpstreamUrl = 'https://github.com/woolimi/robotics-roadmap.git'
 
 function Invoke-Checked {
-  param([string]$File, [string[]]$Args, [string]$WorkingDirectory = $RepoRoot)
+  param([string]$File, [string[]]$Arguments, [string]$WorkingDirectory = $RepoRoot)
   Push-Location $WorkingDirectory
   try {
-    & $File @Args
+    & $File @Arguments
     if ($LASTEXITCODE -ne 0) {
-      throw "Command failed ($LASTEXITCODE): $File $($Args -join ' ')"
+      throw "Command failed ($LASTEXITCODE): $File $($Arguments -join ' ')"
     }
   } finally {
     Pop-Location
