@@ -107,7 +107,7 @@ try {
     Invoke-Checked git @('push', 'origin', 'main')
     if (Get-Command gh -ErrorAction SilentlyContinue) {
       Write-Host "Triggering GitHub Pages workflow..."
-      & gh workflow run pages.yml --ref main | Out-Null
+      Invoke-Checked gh @('workflow', 'run', 'pages.yml', '-R', 'JunhyungLee25/robotics-roadmap', '--ref', 'main')
     }
     Write-Host "Done! GitHub Pages deployment triggered."
   } else {
