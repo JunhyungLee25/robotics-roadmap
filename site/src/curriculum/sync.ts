@@ -126,63 +126,229 @@ export function updateSrsCard(
   }
 }
 
+let attemptSeq = 0
+
+/** Generate a globally unique attempt id (falls back cleanly in environments without crypto.randomUUID). */
+export function createAttemptId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  attemptSeq += 1
+  return `att-${Date.now().toString(36)}-${attemptSeq.toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 export function emptySyncState(): SyncState {
   return { version: 1, updatedAt: '', attempts: {}, srs: {} }
 }
 
-/** Backfill missing SRS cards from existing attempts (e.g., initial progress/*.json). */
-export function backfillSrs(state: SyncState): SyncState {
-  const srs: Record<string, SrsCard> = { ...state.srs }
-  for (const [lessonId, list] of Object.entries(state.attempts)) {
+const MAX_EAST_TZ_OFFSET_MS = 14 * 60 * 60 * 1000
+
+function compareCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function validSubmittedAt(attempt: Attempt): { iso: string; ms: number } | null {
+  const raw = attempt.submittedAt?.trim()
+  if (!raw) return null
+  const ms = Date.parse(raw)
+  return Number.isNaN(ms) ? null : { iso: raw, ms }
+}
+
+/**
+ * Earliest UTC instant at which local calendar date `YYYY-MM-DD` can start anywhere on Earth (UTC+14:00).
+ * Keeps legacy date-only attempts before same-day timestamped attempts in all timezones (e.g. 00:00-08:59 KST)
+ * while preserving a strict, timezone-independent weak ordering across legacy and timestamped records.
+ */
+function legacyStartMs(date: string): number {
+  const dateMs = Date.parse(`${date}T00:00:00.000Z`)
+  return Number.isNaN(dateMs) ? Number.NEGATIVE_INFINITY : dateMs - MAX_EAST_TZ_OFFSET_MS
+}
+
+function legacyAttemptTimestamp(date: string): string {
+  const ms = legacyStartMs(date)
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : `${date}T00:00:00.000Z`
+}
+
+function attemptTimestamp(attempt: Attempt): string {
+  return validSubmittedAt(attempt)?.iso ?? legacyAttemptTimestamp(attempt.date)
+}
+
+function compareIsoTimestamps(a: string, b: string): number {
+  const ta = a ? Date.parse(a) : Number.NaN
+  const tb = b ? Date.parse(b) : Number.NaN
+  const aValid = !Number.isNaN(ta)
+  const bValid = !Number.isNaN(tb)
+  if (aValid && bValid && ta !== tb) return ta < tb ? -1 : 1
+  if (aValid !== bValid) return aValid ? 1 : -1
+  return compareCodeUnit(a, b)
+}
+
+function laterIso(a: string, b: string): string {
+  return compareIsoTimestamps(a, b) >= 0 ? a : b
+}
+
+function attemptSortKey(attempt: Attempt): { ms: number; hasValidTs: boolean; iso: string } {
+  const valid = validSubmittedAt(attempt)
+  if (valid) return { ms: valid.ms, hasValidTs: true, iso: valid.iso }
+  return {
+    ms: legacyStartMs(attempt.date),
+    hasValidTs: false,
+    iso: '',
+  }
+}
+
+function replayTopicCards(
+  attempts: Readonly<Record<string, readonly Attempt[]>>,
+  existingSrs: Readonly<Record<string, SrsCard>>,
+  onlyMissing: boolean,
+): Record<string, SrsCard> {
+  const srs: Record<string, SrsCard> = { ...existingSrs }
+  const hadCard = new Set(Object.keys(existingSrs))
+
+  for (const [lessonId, rawList] of Object.entries(attempts)) {
+    const list = sortAttempts(rawList)
+    const replayed = new Map<string, { card: SrsCard; lastHasSubmittedAt: boolean }>()
     for (const attempt of list) {
+      const valid = validSubmittedAt(attempt)
+      const ts = valid?.iso ?? legacyAttemptTimestamp(attempt.date)
+      const hasTs = valid !== null
       for (const ans of attempt.answers) {
         const key = srsKey(lessonId, ans.topic)
-        if (!srs[key]) {
-          srs[key] = updateSrsCard(undefined, ans.correct, ans.variant, attempt.date, `${attempt.date}T00:00:00.000Z`)
-        }
+        if (onlyMissing && hadCard.has(key)) continue
+        const prev = replayed.get(key)?.card
+        replayed.set(key, {
+          card: updateSrsCard(prev, ans.correct, ans.variant, attempt.date, ts),
+          lastHasSubmittedAt: hasTs,
+        })
+      }
+    }
+    for (const [key, { card, lastHasSubmittedAt }] of replayed) {
+      const prevExisting = existingSrs[key]
+      if (
+        !onlyMissing &&
+        !lastHasSubmittedAt &&
+        prevExisting &&
+        prevExisting.due === card.due &&
+        prevExisting.stage === card.stage &&
+        prevExisting.last === card.last &&
+        prevExisting.correct === card.correct &&
+        prevExisting.wrongCount === card.wrongCount &&
+        prevExisting.lastVariant === card.lastVariant
+      ) {
+        srs[key] = prevExisting
+      } else {
+        srs[key] = card
       }
     }
   }
-  return { ...state, srs }
+  return srs
 }
 
-function attemptSignature(a: Attempt): string {
+/** Backfill missing SRS cards by replaying existing attempts in order from first to last. */
+export function backfillSrs(state: SyncState): SyncState {
+  const attempts: Record<string, Attempt[]> = {}
+  for (const [id, list] of Object.entries(state.attempts)) {
+    if (list.length > 0) attempts[id] = sortAttempts(list)
+  }
+  return { ...state, attempts, srs: replayTopicCards(attempts, state.srs, true) }
+}
+
+function legacyAttemptSignature(a: Attempt): string {
   const body = a.answers.map((x) => `${x.topic}:${x.variant}:${x.choice}:${x.correct ? 1 : 0}`).join('|')
   return `${a.date}#${body}`
 }
 
-function mergeAttemptLists(local: readonly Attempt[], remote: readonly Attempt[]): Attempt[] {
-  // Preserve chronological order while deduplicating identical attempts across devices
-  const combined: Attempt[] = []
-  const counts = new Map<string, number>()
-  const localCounts = new Map<string, number>()
-  const remoteCounts = new Map<string, number>()
-  for (const a of local) {
-    const sig = attemptSignature(a)
-    localCounts.set(sig, (localCounts.get(sig) ?? 0) + 1)
-  }
-  for (const a of remote) {
-    const sig = attemptSignature(a)
-    remoteCounts.set(sig, (remoteCounts.get(sig) ?? 0) + 1)
-  }
-  const target = new Map<string, number>()
-  for (const sig of new Set([...localCounts.keys(), ...remoteCounts.keys()])) {
-    target.set(sig, Math.max(localCounts.get(sig) ?? 0, remoteCounts.get(sig) ?? 0))
-  }
-  // Interleave by date: remote first for ties, then remaining local
-  const ordered = [...remote, ...local].sort((a, b) => a.date.localeCompare(b.date))
-  for (const a of ordered) {
-    const sig = attemptSignature(a)
-    const seen = counts.get(sig) ?? 0
-    if (seen < (target.get(sig) ?? 0)) {
-      combined.push(a)
-      counts.set(sig, seen + 1)
-    }
-  }
-  return combined
+interface IndexedAttempt {
+  attempt: Attempt
+  index: number
+  tieKey: string
 }
 
-/** Conflict-free merge of local and remote sync states. */
+function compareIndexedAttempts(x: IndexedAttempt, y: IndexedAttempt): number {
+  const kx = attemptSortKey(x.attempt)
+  const ky = attemptSortKey(y.attempt)
+  if (kx.ms !== ky.ms) return kx.ms < ky.ms ? -1 : 1
+  if (kx.hasValidTs !== ky.hasValidTs) return kx.hasValidTs ? 1 : -1
+  const byId = compareCodeUnit(x.attempt.id?.trim() ?? '', y.attempt.id?.trim() ?? '')
+  if (byId !== 0) return byId
+  const byDate = compareCodeUnit(x.attempt.date, y.attempt.date)
+  if (byDate !== 0) return byDate
+  const byIso = compareCodeUnit(kx.iso, ky.iso)
+  if (byIso !== 0) return byIso
+  if (x.index !== y.index) return x.index - y.index
+  return compareCodeUnit(x.tieKey, y.tieKey)
+}
+
+/** Order attempts deterministically by actual submission instant (falling back to date for legacy records). */
+export function sortAttempts(list: readonly Attempt[]): Attempt[] {
+  if (list.length <= 1) return [...list]
+  return list
+    .map((attempt, index): IndexedAttempt => ({
+      attempt,
+      index,
+      tieKey: attempt.id?.trim() || legacyAttemptSignature(attempt),
+    }))
+    .sort(compareIndexedAttempts)
+    .map((entry) => entry.attempt)
+}
+
+function mergeAttemptLists(local: readonly Attempt[], remote: readonly Attempt[]): Attempt[] {
+  const entries: IndexedAttempt[] = []
+
+  // 1. Stamped attempts (with unique `id`): deduplicate strictly by `id` so independent same-day submissions are preserved
+  const byId = new Map<string, IndexedAttempt>()
+  const addStamped = (list: readonly Attempt[]) => {
+    list.forEach((a, index) => {
+      const id = a.id?.trim()
+      if (!id) return
+      const existing = byId.get(id)
+      if (!existing) {
+        byId.set(id, { attempt: a, index, tieKey: id })
+      } else if (!validSubmittedAt(existing.attempt) && validSubmittedAt(a)) {
+        byId.set(id, { attempt: a, index: Math.min(existing.index, index), tieKey: id })
+      }
+    })
+  }
+  addStamped(remote)
+  addStamped(local)
+  entries.push(...byId.values())
+
+  // 2. Legacy attempts (no `id`): preserve backward compatibility with multiset deduplication per signature
+  const legacyLocal = local.map((a, index) => ({ a, index })).filter((x) => !x.a.id?.trim())
+  const legacyRemote = remote.map((a, index) => ({ a, index })).filter((x) => !x.a.id?.trim())
+  if (legacyLocal.length > 0 || legacyRemote.length > 0) {
+    const localCounts = new Map<string, number>()
+    const remoteCounts = new Map<string, number>()
+    for (const { a } of legacyLocal) {
+      const sig = legacyAttemptSignature(a)
+      localCounts.set(sig, (localCounts.get(sig) ?? 0) + 1)
+    }
+    for (const { a } of legacyRemote) {
+      const sig = legacyAttemptSignature(a)
+      remoteCounts.set(sig, (remoteCounts.get(sig) ?? 0) + 1)
+    }
+    const target = new Map<string, number>()
+    for (const sig of new Set([...localCounts.keys(), ...remoteCounts.keys()])) {
+      target.set(sig, Math.max(localCounts.get(sig) ?? 0, remoteCounts.get(sig) ?? 0))
+    }
+    const seen = new Map<string, number>()
+    const primary = legacyLocal.length >= legacyRemote.length ? legacyLocal : legacyRemote
+    const secondary = primary === legacyLocal ? legacyRemote : legacyLocal
+    for (const { a, index } of [...primary, ...secondary]) {
+      const sig = legacyAttemptSignature(a)
+      const count = seen.get(sig) ?? 0
+      if (count < (target.get(sig) ?? 0)) {
+        entries.push({ attempt: a, index, tieKey: sig })
+        seen.set(sig, count + 1)
+      }
+    }
+  }
+
+  entries.sort(compareIndexedAttempts)
+  return entries.map((e) => e.attempt)
+}
+
+/** Conflict-free merge of local and remote sync states, reconciling SRS deterministically from merged attempts. */
 export function mergeSyncState(local: SyncState, remote: SyncState): SyncState {
   const lessonIds = new Set([...Object.keys(local.attempts), ...Object.keys(remote.attempts)])
   const attempts: Record<string, Attempt[]> = {}
@@ -192,41 +358,61 @@ export function mergeSyncState(local: SyncState, remote: SyncState): SyncState {
   }
 
   const cardKeys = new Set([...Object.keys(local.srs), ...Object.keys(remote.srs)])
-  const srs: Record<string, SrsCard> = {}
+  const baseSrs: Record<string, SrsCard> = {}
   for (const key of cardKeys) {
     const a = local.srs[key]
     const b = remote.srs[key]
-    if (!a) srs[key] = b
-    else if (!b) srs[key] = a
+    if (!a) baseSrs[key] = b
+    else if (!b) baseSrs[key] = a
     else {
-      const newer = a.updatedAt >= b.updatedAt ? a : b
-      srs[key] = { ...newer, wrongCount: Math.max(a.wrongCount, b.wrongCount) }
+      const newer = compareIsoTimestamps(a.updatedAt, b.updatedAt) >= 0 ? a : b
+      baseSrs[key] = { ...newer, wrongCount: Math.max(a.wrongCount, b.wrongCount) }
     }
   }
 
-  const updatedAt = local.updatedAt >= remote.updatedAt ? local.updatedAt : remote.updatedAt
-  return backfillSrs({ version: 1, updatedAt, attempts, srs })
+  const srs = replayTopicCards(attempts, baseSrs, false)
+  const updatedAt = laterIso(local.updatedAt, remote.updatedAt)
+  return { version: 1, updatedAt, attempts, srs }
 }
 
-/** Record one lesson attempt into SyncState and update SRS for every answered topic. */
+/** Record one lesson attempt (with unique id + submittedAt) into SyncState and update SRS for every answered topic. */
 export function applyAttemptToState(
   state: SyncState,
   lessonId: string,
   attempt: Attempt,
   nowIso: string = new Date().toISOString(),
 ): SyncState {
+  const validTs = validSubmittedAt(attempt)?.iso
+  const stamped: Attempt = {
+    ...attempt,
+    id: attempt.id && attempt.id.trim() ? attempt.id.trim() : createAttemptId(),
+    submittedAt: validTs ?? nowIso,
+  }
+  const existingList = state.attempts[lessonId] ?? []
+  const combined = [...existingList, stamped]
+  const sorted = sortAttempts(combined)
   const nextAttempts = {
     ...state.attempts,
-    [lessonId]: [...(state.attempts[lessonId] ?? []), attempt],
+    [lessonId]: sorted,
   }
-  const nextSrs = { ...state.srs }
-  for (const ans of attempt.answers) {
-    const key = srsKey(lessonId, ans.topic)
-    nextSrs[key] = updateSrsCard(nextSrs[key], ans.correct, ans.variant, attempt.date, nowIso)
+  const appendedAtEnd =
+    sorted.length === combined.length &&
+    sorted[sorted.length - 1] === stamped &&
+    existingList.every((item, idx) => sorted[idx] === item)
+  let nextSrs: Record<string, SrsCard>
+  if (appendedAtEnd) {
+    nextSrs = { ...state.srs }
+    for (const ans of stamped.answers) {
+      const key = srsKey(lessonId, ans.topic)
+      nextSrs[key] = updateSrsCard(nextSrs[key], ans.correct, ans.variant, stamped.date, attemptTimestamp(stamped))
+    }
+  } else {
+    nextSrs = replayTopicCards({ [lessonId]: sorted }, state.srs, false)
   }
+  const updatedAt = laterIso(attemptTimestamp(stamped), state.updatedAt)
   return {
     version: 1,
-    updatedAt: nowIso,
+    updatedAt,
     attempts: nextAttempts,
     srs: nextSrs,
   }
@@ -275,7 +461,7 @@ export function parseSyncState(raw: string | null): SyncState {
     const attempts: Record<string, Attempt[]> = {}
     if (doc.attempts && typeof doc.attempts === 'object') {
       for (const [id, list] of Object.entries(doc.attempts)) {
-        const parsed = parseResult(JSON.stringify({ attempts: list })).attempts
+        const parsed = sortAttempts(parseResult(JSON.stringify({ attempts: list })).attempts)
         if (parsed.length > 0) attempts[id] = parsed
       }
     }
@@ -285,12 +471,12 @@ export function parseSyncState(raw: string | null): SyncState {
         if (isValidSrsCard(v)) srs[k] = v
       }
     }
-    return backfillSrs({
+    return {
       version: 1,
       updatedAt: typeof doc.updatedAt === 'string' ? doc.updatedAt : '',
       attempts,
-      srs,
-    })
+      srs: replayTopicCards(attempts, srs, false),
+    }
   } catch {
     return emptySyncState()
   }
@@ -372,8 +558,12 @@ function storage(): Storage | null {
   }
 }
 
+export function readRawLocalState(): string | null {
+  return storage()?.getItem(CONFIG.sync.stateKey) ?? null
+}
+
 export function loadLocalState(): SyncState {
-  return parseSyncState(storage()?.getItem(CONFIG.sync.stateKey) ?? null)
+  return parseSyncState(readRawLocalState())
 }
 
 export function saveLocalState(state: SyncState) {

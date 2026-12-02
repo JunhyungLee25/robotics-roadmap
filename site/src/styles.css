@@ -2310,3 +2310,62 @@ code {
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 520px) {
+  .topbar {
+    gap: 8px;
+    padding: 0 6px 0 10px;
+  }
+
+  .brand {
+    flex: 0 0 auto;
+  }
+
+  .meter {
+    flex: 1 1 56px;
+    min-width: 52px;
+    overflow: hidden;
+  }
+
+  .meter-text {
+    gap: 3px;
+    font-size: 12px;
+  }
+
+  .meter-text strong {
+    font-size: 14px;
+  }
+
+  .meter-done-word {
+    display: none;
+  }
+
+  .topbar-actions {
+    flex: 0 0 auto;
+    gap: 2px;
+  }
+
+  .topbar-actions .icon-button {
+    width: 36px;
+    height: 40px;
+  }
+
+  .topbar-actions .topbar-review {
+    gap: 4px;
+    min-height: 36px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .topbar-badge {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+
+  .topbar-sync .sync-dot {
+    top: 7px;
+    right: 6px;
+  }
+}

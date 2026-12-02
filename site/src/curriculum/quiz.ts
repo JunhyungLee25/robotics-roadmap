@@ -36,6 +36,10 @@ export interface Answer extends Pick {
 export interface Attempt {
   /** YYYY-MM-DD */
   date: string
+  /** Unique attempt identifier for conflict-free multi-device sync */
+  id?: string
+  /** ISO-8601 submission timestamp for deterministic ordering across devices */
+  submittedAt?: string
   answers: Answer[]
 }
 
@@ -124,6 +128,8 @@ export function parseResult(source: string | null): QuizResult {
   const attempts = raw.filter(
     (a): a is Attempt =>
       typeof a?.date === 'string' &&
+      (a.id === undefined || typeof a.id === 'string') &&
+      (a.submittedAt === undefined || typeof a.submittedAt === 'string') &&
       Array.isArray(a?.answers) &&
       a.answers.every(
         (x: Answer) =>

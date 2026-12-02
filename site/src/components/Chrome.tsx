@@ -54,7 +54,10 @@ export function TopBar({
       <div className="meter" aria-label={`완료 ${done.length} / ${total}, ${hoursDone} / ${hoursTotal}시간`}>
         <div className="meter-text" aria-hidden="true">
           <strong>{done.length}</strong>
-          <span>/ {total} 완료</span>
+          <span>
+            / {total}
+            <span className="meter-done-word"> 완료</span>
+          </span>
           <span className="meter-hours">
             {hoursDone}h / {hoursTotal}h
           </span>

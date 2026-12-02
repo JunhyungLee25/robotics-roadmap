@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { CONFIG } from '../config'
 import { initialAttempts, topicIdsOf } from './load'
 import { clearedAt, type Answer, type Attempt } from './quiz'
 import {
@@ -10,6 +11,7 @@ import {
   loadSyncConfig,
   mergeSyncState,
   parseSyncState,
+  readRawLocalState,
   saveLocalState,
   saveSyncConfig,
   setLocalDirty,
@@ -47,6 +49,8 @@ let syncStatus: SyncStatus = {
 const listeners = new Set<() => void>()
 const statusListeners = new Set<() => void>()
 let inflight: Promise<void> | null = null
+let localVersion = 0
+let configVersion = 0
 
 function emitState() {
   listeners.forEach((l) => l())
@@ -61,9 +65,25 @@ function setStatus(patch: Partial<SyncStatus>) {
   emitStatus()
 }
 
+function mergeWithPersisted(base: SyncState): SyncState {
+  return mergeSyncState(loadLocalState(), base)
+}
+
+function refreshFromStorage() {
+  if (readRawLocalState() === null) return
+  const merged = mergeWithPersisted(state)
+  if (JSON.stringify(merged) !== JSON.stringify(state)) {
+    state = merged
+    localVersion += 1
+    emitState()
+  }
+}
+
 function commitLocal(next: SyncState, markDirty: boolean) {
-  state = next
-  saveLocalState(next)
+  const merged = mergeWithPersisted(next)
+  state = merged
+  localVersion += 1
+  saveLocalState(merged)
   if (markDirty) {
     setLocalDirty(true)
     setStatus({ dirty: true })
@@ -85,18 +105,67 @@ export async function syncNow(): Promise<void> {
   setStatus({ phase: 'syncing', error: null })
   inflight = (async () => {
     try {
-      const merged = await syncStateWithGitHub(syncConfig, state, syncStatus.dirty)
-      state = merged
-      saveLocalState(merged)
-      setLocalDirty(false)
-      emitState()
-      setStatus({
-        phase: 'synced',
-        dirty: false,
-        lastSyncedAt: new Date().toISOString(),
-        error: null,
-        hasToken: true,
-      })
+      while (true) {
+        const activeConfig = syncConfig
+        if (!activeConfig.token) {
+          setStatus({ phase: 'local', hasToken: false, error: null })
+          return
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setStatus({ phase: 'offline', error: null })
+          return
+        }
+
+        const rawBefore = readRawLocalState()
+        const currentLocal = mergeWithPersisted(state)
+        if (JSON.stringify(currentLocal) !== JSON.stringify(state)) {
+          state = currentLocal
+          emitState()
+        }
+
+        const startLocalVersion = localVersion
+        const startConfigVersion = configVersion
+        const snapshotState = state
+        const snapshotDirty = syncStatus.dirty || isLocalDirty()
+
+        const remoteMerged = await syncStateWithGitHub(activeConfig, snapshotState, snapshotDirty)
+
+        const rawAfter = readRawLocalState()
+        const persistedChanged = rawAfter !== rawBefore
+
+        // Merge with both in-memory state and persisted localStorage so mid-flight submissions from this or another tab are never overwritten
+        const latestLocal = mergeWithPersisted(state)
+        const merged = mergeSyncState(latestLocal, remoteMerged)
+        state = merged
+        saveLocalState(merged)
+        emitState()
+
+        const hasUnuploadedLocal = localVersion !== startLocalVersion || persistedChanged
+        const configChanged = configVersion !== startConfigVersion
+
+        if (!syncConfig.token) {
+          const stillDirty = hasUnuploadedLocal || syncStatus.dirty || isLocalDirty()
+          setLocalDirty(stillDirty)
+          setStatus({ phase: 'local', dirty: stillDirty, hasToken: false, error: null })
+          return
+        }
+
+        if (hasUnuploadedLocal || configChanged) {
+          setLocalDirty(true)
+          setStatus({ phase: 'syncing', dirty: true, error: null, hasToken: true })
+          continue
+        }
+
+        setLocalDirty(false)
+        setStatus({
+          phase: 'synced',
+          dirty: false,
+          lastSyncedAt: new Date().toISOString(),
+          error: null,
+          hasToken: true,
+        })
+        return
+      }
     } catch (e) {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false
       setStatus({
@@ -116,6 +185,7 @@ export function getSyncConfig(): SyncConfig {
 
 export async function updateSyncConfig(next: SyncConfig): Promise<void> {
   syncConfig = { ...next, token: next.token.trim() }
+  configVersion += 1
   saveSyncConfig(syncConfig)
   setStatus({ hasToken: Boolean(syncConfig.token), error: null })
   if (syncConfig.token) await syncNow()
@@ -124,31 +194,53 @@ export async function updateSyncConfig(next: SyncConfig): Promise<void> {
 
 export function clearSyncToken() {
   syncConfig = { ...syncConfig, token: '' }
+  configVersion += 1
   saveSyncConfig(syncConfig)
   setStatus({ phase: 'local', hasToken: false, error: null })
 }
 
 export function exportSyncJson(): string {
-  return `${JSON.stringify(state, null, 2)}\n`
+  return `${JSON.stringify(mergeWithPersisted(state), null, 2)}\n`
 }
 
 export function importSyncJson(raw: string): { lessons: number; cards: number } {
   const parsed = parseSyncState(raw)
-  const merged = mergeSyncState(state, parsed)
+  const merged = mergeSyncState(mergeWithPersisted(state), parsed)
   commitLocal(merged, true)
   if (syncConfig.token) void syncNow()
-  return { lessons: Object.keys(merged.attempts).length, cards: Object.keys(merged.srs).length }
+  return { lessons: Object.keys(state.attempts).length, cards: Object.keys(state.srs).length }
 }
 
-// Auto-sync on startup, reconnect, and app resume (Android PWA)
+// Auto-sync on startup, cross-tab storage updates, reconnect, and app resume (Android PWA)
 if (typeof window !== 'undefined') {
   if (syncConfig.token) void syncNow()
-  window.addEventListener('online', () => {
-    if (syncConfig.token) void syncNow()
-  })
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && syncConfig.token) void syncNow()
-  })
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', (event) => {
+      if (event.key === null || event.key === CONFIG.sync.stateKey) {
+        refreshFromStorage()
+      }
+      if (event.key === null || event.key === CONFIG.sync.dirtyKey) {
+        setStatus({ dirty: isLocalDirty() })
+      }
+      if (event.key === null || event.key === CONFIG.sync.configKey) {
+        syncConfig = loadSyncConfig()
+        configVersion += 1
+        setStatus({ hasToken: Boolean(syncConfig.token), error: null })
+      }
+    })
+    window.addEventListener('online', () => {
+      refreshFromStorage()
+      if (syncConfig.token) void syncNow()
+    })
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        refreshFromStorage()
+        if (syncConfig.token) void syncNow()
+      }
+    })
+  }
 }
 
 export const progress = {
@@ -161,13 +253,13 @@ export const progress = {
   },
   /** Record a lesson quiz attempt locally (and trigger GitHub sync when configured). */
   add(id: string, attempt: Attempt) {
-    commitLocal(applyAttemptToState(state, id, attempt), true)
+    commitLocal(applyAttemptToState(mergeWithPersisted(state), id, attempt), true)
     if (syncConfig.token) void syncNow()
   },
   /** Record cross-lesson review answers (updates both map attempts and SRS). */
   recordReview(items: readonly { lessonId: string; answer: Answer }[]) {
     if (items.length === 0) return
-    commitLocal(applyReviewAnswersToState(state, items), true)
+    commitLocal(applyReviewAnswersToState(mergeWithPersisted(state), items), true)
     if (syncConfig.token) void syncNow()
   },
 }
