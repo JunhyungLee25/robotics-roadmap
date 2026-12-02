@@ -197,16 +197,17 @@ export function ReviewDialog({ curriculum, onClose, onJumpToLesson }: Props) {
                 <span className="review-mode-sub">최근 틀린 개념</span>
               </button>
 
-              <button
-                type="button"
-                className={`review-mode ${mode === 'custom-new' ? 'is-on' : ''}`}
-                onClick={() => setMode('custom-new')}
-                disabled={buckets.customNew.length === 0}
-              >
-                <span className="review-mode-count">{buckets.customNew.length}</span>
-                <span className="review-mode-label">새 커스텀 개념</span>
-                <span className="review-mode-sub">아직 안 푼 추가 문항</span>
-              </button>
+              {buckets.customNew.length > 0 && (
+                <button
+                  type="button"
+                  className={`review-mode ${mode === 'custom-new' ? 'is-on' : ''}`}
+                  onClick={() => setMode('custom-new')}
+                >
+                  <span className="review-mode-count">{buckets.customNew.length}</span>
+                  <span className="review-mode-label">새 커스텀 개념</span>
+                  <span className="review-mode-sub">아직 안 푼 추가 문항</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -239,7 +240,7 @@ export function ReviewDialog({ curriculum, onClose, onJumpToLesson }: Props) {
               </div>
             ) : (
               <p className="soft-note">
-                아직 복습할 문항이 없습니다. 지도에서 강의 퀴즈를 먼저 풀거나, 커스텀 강의를 시작해 보세요.
+                아직 복습할 문항이 없습니다. 지도에서 강의 퀴즈를 먼저 풀어 보세요.
               </p>
             )}
 

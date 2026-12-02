@@ -10,7 +10,6 @@ import { attemptsOf, nodeState, passedOn, statusOf, type ProgressFile } from '..
 import type { Curriculum, NodeState, Status } from '../curriculum/types'
 import { Markdown } from './Markdown'
 import { QuizReturn, QuizSection, useQuizNav } from './Quiz'
-import { FORK_CONFIG } from '../fork-config'
 
 interface Props {
   curriculum: Curriculum
@@ -257,11 +256,7 @@ export const LessonPanel = memo(function LessonPanel({ curriculum: c, progressFi
         </div>
 
         <footer className="panel-foot">
-          <a
-            href={`${lessonId.startsWith('my-') ? FORK_CONFIG.sync.forkUrl : CONFIG.repoUrl}/blob/${CONFIG.repoBranch}/${lesson.path}`}
-            target="_blank"
-            rel="noreferrer"
-          >
+          <a href={`${CONFIG.repoUrl}/blob/${CONFIG.repoBranch}/${lesson.path}`} target="_blank" rel="noreferrer">
             GitHub 에서 보기 <ExternalLink size={14} aria-hidden="true" />
           </a>
         </footer>
