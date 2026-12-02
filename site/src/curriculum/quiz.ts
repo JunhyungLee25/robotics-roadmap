@@ -55,12 +55,15 @@ export function latestAnswers(attempts: readonly Attempt[]): Map<string, Answer>
 
 /**
  * Index of the attempt that cleared the lesson: the first one after which every topic asked so far has its latest answer right.
- * The first attempt asks every topic and a retry asks only the ones still wrong, so this is when no wrong answer is left.
+ * When `requiredTopics` is given (all topics currently in quiz.yaml), every required topic must have a latest correct answer,
+ * so adding a new topic to an already-passed custom lesson re-opens the lesson until the new topic is passed.
  */
-export function clearedAt(attempts: readonly Attempt[]): number {
+export function clearedAt(attempts: readonly Attempt[], requiredTopics?: readonly string[]): number {
   const latest = new Map<string, boolean>()
+  const hasRequired = requiredTopics !== undefined && requiredTopics.length > 0
   return attempts.findIndex((a) => {
     for (const x of a.answers) latest.set(x.topic, x.correct)
+    if (hasRequired) return requiredTopics.every((t) => latest.get(t) === true)
     return latest.size > 0 && [...latest.values()].every(Boolean)
   })
 }
@@ -70,18 +73,24 @@ export function wrongTopics(attempts: readonly Attempt[]): string[] {
   return [...latestAnswers(attempts).values()].filter((x) => !x.correct).map((x) => x.topic)
 }
 
+/** Topics in `topicIds` that have either never been answered or whose latest answer is wrong. */
+export function unpassedTopics(topicIds: readonly string[], attempts: readonly Attempt[]): string[] {
+  const latest = latestAnswers(attempts)
+  return topicIds.filter((t) => latest.get(t)?.correct !== true)
+}
+
 /**
- * Questions for the next attempt. Before the lesson is cleared a retry asks only the topics still wrong; a first attempt or a
- * retake after clearing asks every topic. Each topic gets the variant after the one it was last asked with, so a retry asks the
- * same principle with a different question.
+ * Questions for the next attempt. Before the lesson is cleared a retry asks only the topics still wrong or newly added;
+ * a first attempt or a retake after clearing asks every topic. Each topic gets the variant after the one it was last asked
+ * with, so a retry asks the same principle with a different question.
  */
 export function pickVariants(bank: Topic<unknown>[], attempts: readonly Attempt[]): Pick[] {
   const latest = latestAnswers(attempts)
-  // a wrong topic that was later removed from the bank cannot be retried; fall back to the whole bank if none is left
-  const inBank = new Set(bank.map((t) => t.topic))
-  const wrong = new Set(clearedAt(attempts) < 0 ? wrongTopics(attempts).filter((t) => inBank.has(t)) : [])
+  const topicIds = bank.map((t) => t.topic)
+  const cleared = clearedAt(attempts, topicIds) >= 0
+  const due = new Set(attempts.length > 0 && !cleared ? unpassedTopics(topicIds, attempts) : [])
   return bank
-    .filter(({ topic }) => wrong.size === 0 || wrong.has(topic))
+    .filter(({ topic }) => due.size === 0 || due.has(topic))
     .map(({ topic, variants }) => {
       const prev = latest.get(topic)?.variant
       return { topic, variant: prev === undefined ? 0 : (prev + 1) % variants.length }

@@ -23,6 +23,19 @@ export const CONFIG = {
     panelWidthKey: 'pafs.panel-width.v1',
   },
 
+  // GitHub progress-data branch sync (no external backend; PAT stays in browser localStorage only)
+  sync: {
+    owner: 'JunhyungLee25',
+    repo: 'robotics-roadmap',
+    branch: 'progress-data',
+    path: 'state.json',
+    forkUrl: 'https://github.com/JunhyungLee25/robotics-roadmap',
+    stateKey: 'pafs.sync-state.v1',
+    configKey: 'pafs.sync-config.v1',
+    dirtyKey: 'pafs.sync-dirty.v1',
+    srsIntervals: [1, 3, 7, 14, 30] as readonly number[],
+  },
+
   lesson: {
     sectionIdPrefix: 'sec-', // a lesson heading's id is this plus its GitHub slug (lesson-render.ts)
   },

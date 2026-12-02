@@ -8,6 +8,8 @@ declare module 'virtual:curriculum' {
   export const lessons: Lesson[]
   /** a MapLayout with its nodes as [id, NodePos] entries; curriculum/load.ts turns it back */
   export const layout: unknown
+  /** lesson id → ordered list of topic ids in lessons/<id>/quiz.yaml */
+  export const quizTopics: Record<string, string[]>
 }
 
 declare module 'virtual:progress' {

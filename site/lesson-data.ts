@@ -64,22 +64,32 @@ export function lessonData(repoRoot: string): Plugin {
     watch(branchesFile)
     const branchesSource = await readFile(branchesFile, 'utf8')
     const headers: Record<string, string> = {}
+    const quizSources: Record<string, string> = {}
     for (const id of lessonIds()) {
       const file = path.join(lessonsDir, id, 'README.md')
       watch(file)
       headers[id] = FRONTMATTER.exec(await readFile(file, 'utf8'))?.[0] ?? ''
+      const quizFile = path.join(lessonsDir, id, CONFIG.quiz.bankFile)
+      if (existsSync(quizFile)) {
+        watch(quizFile)
+        quizSources[id] = await readFile(quizFile, 'utf8')
+      }
     }
-    const key = JSON.stringify([branchesSource, headers])
+    const key = JSON.stringify([branchesSource, headers, quizSources])
     if (cached?.key === key) return cached.code
     // parsed here so the page carries no YAML parser for the map
     const spec = parseBranches(branchesSource)
     const lessons = Object.entries(headers).map(([id, header]) => parseLesson(id, header))
+    const quizTopics: Record<string, string[]> = Object.fromEntries(
+      Object.entries(quizSources).map(([id, src]) => [id, parseBank(src).map((t) => t.topic)]),
+    )
     const layout = await computeLayout(buildCurriculum(spec, lessons))
     const code = [
       `export const spec = ${JSON.stringify(spec)}`,
       `export const lessons = ${JSON.stringify(lessons)}`,
       // Map does not survive JSON, so nodes travel as entries; the edge polylines serve only the layout checks
       `export const layout = ${JSON.stringify({ ...layout, nodes: [...layout.nodes], edges: layout.edges.map(({ points: _, ...e }) => e) })}`,
+      `export const quizTopics = ${JSON.stringify(quizTopics)}`,
     ].join('\n')
     cached = { key, code }
     return code
@@ -100,7 +110,9 @@ export function lessonData(repoRoot: string): Plugin {
   /** a lesson or record file appearing or going away changes the module's contents, not just one watched file */
   function invalidateOn(server: ViteDevServer) {
     const refresh = (file: string) => {
-      const inLessons = file.startsWith(lessonsDir + path.sep) && file.endsWith(`${path.sep}README.md`)
+      const inLessons =
+        file.startsWith(lessonsDir + path.sep) &&
+        (file.endsWith(`${path.sep}README.md`) || file.endsWith(`${path.sep}${CONFIG.quiz.bankFile}`))
       const inProgress = file.startsWith(progressDir + path.sep) && file.endsWith('.json')
       if (!inLessons && !inProgress) return
       const mod = server.moduleGraph.getModuleById(resolved(inLessons ? CURRICULUM : PROGRESS))

@@ -1,16 +1,19 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Legend, NextUp, TopBar, ZoomControls } from './components/Chrome'
 import { Holygraph, type GraphControls, type Insets } from './components/Holygraph'
 import { Intro } from './components/Intro'
 import { PanelResizer, usePanelWidth } from './components/PanelResizer'
+import { SyncDialog } from './components/SyncDialog'
 import { UpdateBanner } from './components/UpdateBanner'
 import { CONFIG } from './config'
-import { curriculum, layout } from './curriculum/load'
-import { useProgress } from './curriculum/progress'
+import { curriculum, layout, quizTopics } from './curriculum/load'
+import { useProgress, useSyncState, useSyncStatus } from './curriculum/progress'
+import { buildReviewBuckets, localToday } from './curriculum/sync'
 
 // the panel pulls in markdown, KaTeX and highlighting; the graph does not need them to show up
 const loadPanel = () => import('./components/LessonPanel')
 const LessonPanel = lazy(() => loadPanel().then((m) => ({ default: m.LessonPanel })))
+const ReviewDialog = lazy(() => import('./components/ReviewDialog').then((m) => ({ default: m.ReviewDialog })))
 
 const ROUTE = /^#\/p\/([a-z0-9-]+)$/
 
@@ -45,11 +48,28 @@ export function App() {
     idle(() => void loadPanel())
   }, [])
   const progressFile = useProgress()
+  const syncState = useSyncState()
+  const syncStatus = useSyncStatus()
   const [selectedId, setSelectedId] = useState<string | null>(readRoute)
   const [hoverId, setHoverId] = useState<string | null>(null)
   const [hoverBranch, setHoverBranch] = useState<string | null>(null)
   const [showIntro, setShowIntro] = useState(() => !introSeen() && !readRoute())
+  const [showReview, setShowReview] = useState(false)
+  const [showSync, setShowSync] = useState(false)
+  const [pendingJump, setPendingJump] = useState<{ lessonId: string; section: string } | null>(null)
   const controls = useRef<GraphControls>(null)
+
+  const reviewDueCount = useMemo(() => {
+    const b = buildReviewBuckets(syncState, curriculum, quizTopics, localToday())
+    return b.wrong.length + b.due.length
+  }, [syncState])
+
+  const jumpToLessonSection = useCallback((lessonId: string, section: string) => {
+    setShowReview(false)
+    setPendingJump({ lessonId, section })
+    window.location.hash = `#/p/${lessonId}`
+  }, [])
+  const clearPendingJump = useCallback(() => setPendingJump(null), [])
   const wide = useMediaQuery('(min-width: 960px)')
   const sidebarInset = wide ? 280 : 0
   const panel = usePanelWidth()
@@ -118,6 +138,10 @@ export function App() {
       <TopBar
         curriculum={curriculum}
         progressFile={progressFile}
+        reviewDueCount={reviewDueCount}
+        syncStatus={syncStatus}
+        onReview={() => setShowReview(true)}
+        onSync={() => setShowSync(true)}
         onHelp={() => setShowIntro(true)}
       />
 
@@ -139,11 +163,25 @@ export function App() {
             curriculum={curriculum}
             progressFile={progressFile}
             lessonId={selectedId}
+            initialSection={pendingJump?.lessonId === selectedId ? pendingJump.section : null}
+            onConsumedSection={clearPendingJump}
             onClose={close}
             onSelect={select}
           />
         </Suspense>
       )}
+
+      {showReview && (
+        <Suspense fallback={null}>
+          <ReviewDialog
+            curriculum={curriculum}
+            onClose={() => setShowReview(false)}
+            onJumpToLesson={jumpToLessonSection}
+          />
+        </Suspense>
+      )}
+
+      {showSync && <SyncDialog onClose={() => setShowSync(false)} />}
 
       {showIntro && (
         <Intro

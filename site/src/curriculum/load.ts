@@ -1,5 +1,5 @@
 import type { Root } from 'hast'
-import { lessons, layout as rawLayout, spec } from 'virtual:curriculum'
+import { lessons, layout as rawLayout, quizTopics as rawQuizTopics, spec } from 'virtual:curriculum'
 import { records } from 'virtual:progress'
 import type { MapLayout, NodePos } from './layout'
 import { buildCurriculum } from './graph'
@@ -37,6 +37,11 @@ const banks = import.meta.glob('../../../lessons/*/quiz.yaml', {
   query: '?bank',
   import: 'default',
 }) as Record<string, () => Promise<Topic<Root>[]>>
+
+/** Ordered topic ids per lesson from lessons/<id>/quiz.yaml. */
+export const quizTopics: Readonly<Record<string, readonly string[]>> = rawQuizTopics
+
+export const topicIdsOf = (id: string): readonly string[] => quizTopics[id] ?? []
 
 /** Whether a lesson has a quiz bank. */
 export const hasQuiz = (id: string) => `../../../lessons/${id}/quiz.yaml` in banks

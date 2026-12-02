@@ -2,7 +2,7 @@ import type { Root } from 'hast'
 import { BookOpen, Check, ChevronRight, CornerUpLeft, History, ListChecks, X } from './icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CONFIG } from '../config'
-import { hasQuiz, loadBank } from '../curriculum/load'
+import { hasQuiz, loadBank, topicIdsOf } from '../curriculum/load'
 import { progress } from '../curriculum/progress'
 import {
   clearedAt,
@@ -10,12 +10,14 @@ import {
   passed,
   pickVariants,
   sectionOf,
+  unpassedTopics,
   wrongTopics,
   type Answer,
   type Attempt,
   type Pick,
   type Topic,
 } from '../curriculum/quiz'
+import { localToday } from '../curriculum/sync'
 import { Markdown, scrollToSettled, sectionElement } from './Markdown'
 
 const url = (id: string) => `${CONFIG.quiz.endpoint}/${id}`
@@ -113,8 +115,11 @@ interface QuizProps {
 export function QuizSection({ lessonId, title, attempts, nav }: QuizProps) {
   if (!hasQuiz(lessonId)) return null
   const last = attempts.at(-1)
-  const cleared = clearedAt(attempts) >= 0
-  const wrong = cleared ? 0 : wrongTopics(attempts).length
+  const required = topicIdsOf(lessonId)
+  const cleared = clearedAt(attempts, required.length > 0 ? required : undefined) >= 0
+  const remaining = cleared ? 0 : required.length > 0 ? unpassedTopics(required, attempts).length : wrongTopics(attempts).length
+  const wrongOnly = cleared ? 0 : wrongTopics(attempts).length
+  const hasNewTopics = remaining > wrongOnly
   const { view } = nav
 
   return (
@@ -128,18 +133,18 @@ export function QuizSection({ lessonId, title, attempts, nav }: QuizProps) {
       </p>
       {last && (
         <p className={`quiz-card-last ${cleared ? 'is-pass' : 'is-fail'}`}>
-          마지막 응시 {last.date} · {score(last)} 정답{wrong > 0 && ` · 남은 문항 ${wrong}개`}
-        </p>
-      )}
-      {!import.meta.env.DEV && (
-        <p className="quiz-card-text">
-          이 사이트에서는 풀어 볼 수만 있고 결과는 새로고침하면 사라집니다. 기록을 남기려면 리포를 fork 해 <code>site/</code> 에서{' '}
-          <code>npm run dev</code> 로 띄웁니다.
+          마지막 응시 {last.date} · {score(last)} 정답{remaining > 0 && ` · 남은 문항 ${remaining}개`}
         </p>
       )}
       <div className="quiz-card-actions">
         <button type="button" className="primary-button quiz-start" onClick={nav.take}>
-          {!last ? '퀴즈 풀기' : wrong > 0 ? `틀린 문제 다시 풀기 (${wrong}문항)` : '처음부터 다시 풀기'}
+          {!last
+            ? '퀴즈 풀기'
+            : remaining > 0
+              ? hasNewTopics
+                ? `남은 · 새 문제 풀기 (${remaining}문항)`
+                : `틀린 문제 다시 풀기 (${remaining}문항)`
+              : '처음부터 다시 풀기'}
         </button>
         {last && (
           <button type="button" className="text-button quiz-history" onClick={() => nav.review(attempts.length - 1)}>
@@ -293,9 +298,9 @@ function TakeDialog({ lessonId, title, attempts: opened, onClose, onSubmitted }:
     setSending(true)
     setSendError(null)
     try {
-      // a built site has no dev server: grade in the page and keep the result only until reload
+      // Static build (GitHub Pages): grade in page; progress.add persists to localStorage and syncs to progress-data
       if (!import.meta.env.DEV) {
-        onSubmitted({ date: new Date().toISOString().slice(0, 10), answers: grade(bank!, picks, choices as number[]) })
+        onSubmitted({ date: localToday(), answers: grade(bank!, picks, choices as number[]) })
         return
       }
       const attempt = await request<Attempt>(lessonId, {
@@ -404,7 +409,13 @@ function ReviewDialog({ lessonId, title, attempts, index, focus, read, onPick, o
   const headingRef = useRef<HTMLHeadingElement>(null)
   const attempt = attempts[index]
   const latest = index === attempts.length - 1
-  const left = clearedAt(attempts) >= 0 ? 0 : wrongTopics(attempts).length
+  const required = topicIdsOf(lessonId)
+  const left =
+    clearedAt(attempts, required.length > 0 ? required : undefined) >= 0
+      ? 0
+      : required.length > 0
+        ? unpassedTopics(required, attempts).length
+        : wrongTopics(attempts).length
 
   useEffect(() => {
     if (!bank || !attempt) return
